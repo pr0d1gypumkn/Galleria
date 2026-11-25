@@ -13,8 +13,9 @@ const VERIFY_OTP = gql`
 export default function SignIn() {
   const [params] = useSearchParams()
   const next = params.get('next')
-  // Only follow same-site paths, never an absolute URL from the query string.
-  const destination = next && next.startsWith('/') && !next.startsWith('//') ? next : '/shoots'
+  // Only follow same-site paths, never an absolute URL from the query string. Browsers read
+  // "//host" and "/\host" as another site, so a second slash or any backslash is refused.
+  const destination = next && /^\/(?![/\\])/.test(next) && !next.includes('\\') ? next : '/shoots'
 
   const { viewer } = useViewer()
   const [step, setStep] = useState<'email' | 'code'>('email')

@@ -416,7 +416,7 @@ start_and_verify() {
     warn "Rolling back to $(basename "$PREVIOUS_RELEASE")"
     activate_release "$PREVIOUS_RELEASE"
     systemctl restart galleria
-    healthy && warn "Rolled back; the previous version is running." || warn "Rollback also failed."
+    if healthy; then warn "Rolled back; the previous version is running."; else warn "Rollback also failed."; fi
   fi
   die "Deployment failed. Fix the problem above (often $ENV_FILE) and run this script again."
 }

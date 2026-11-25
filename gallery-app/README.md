@@ -30,6 +30,28 @@ Settings live in `server/.env` (see `server/.env.example`).
 
 Data is stored in `server/data/`: `galleria.db` (SQLite) and `uploads/` (photo files). Delete that folder to start over.
 
+## Tests and CI
+
+```bash
+cd gallery-app/server && npm test
+```
+
+The server tests ([Vitest](https://vitest.dev)) start the real app on a random port with a throwaway database and a
+fake mailer, then exercise it over HTTP the way the browser does: the sign-in flow and its limits, which shoots
+each person can see, uploads, signed photo links and deletion. Each test file gets its own database, so they don't
+depend on each other. `npm run test:watch` re-runs them as you edit.
+
+`deploy/smoke-test.sh` starts a production build and checks it refuses to start without config and that it
+serves the app with the right security headers, caching and health check.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request:
+
+- server type check, tests and build on Node 22 and 24
+- client type check and build
+- `npm audit` of production dependencies (fails on high severity)
+- ShellCheck on the deploy scripts
+- the production smoke test
+
 ## How access works
 
 - **Sign-in:** `requestOtp(email)` sends a 6-digit code only to the photographer or to an email with at least one
