@@ -29,5 +29,8 @@
   },
   "overrides": {
     "@graphql-tools/utils": "^12.1.0"
+  },
+  "engines": {
+    "node": ">=22.13"
   }
 }

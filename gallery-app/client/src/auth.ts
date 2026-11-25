@@ -2,8 +2,10 @@ import { gql, useQuery } from '@apollo/client'
 
 const TOKEN_KEY = 'galleria.token'
 
-export const GRAPHQL_URL: string = import.meta.env.VITE_API_URL || 'http://localhost:4000/graphql'
-export const API_ORIGIN = new URL(GRAPHQL_URL).origin
+// Same origin by default: in production the server serves this app, and in development
+// Vite proxies these paths to the API (see vite.config.ts).
+export const GRAPHQL_URL: string = import.meta.env.VITE_API_URL || '/graphql'
+export const API_ORIGIN = new URL(GRAPHQL_URL, window.location.href).origin
 
 export const getToken = () => {
   try {

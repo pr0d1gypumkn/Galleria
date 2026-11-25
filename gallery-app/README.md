@@ -16,7 +16,8 @@ cd gallery-app/server && npm install && npm run seed && npm run dev
 cd gallery-app/client && npm install && npm run dev
 ```
 
-`npm run seed` downloads a few sample images and creates demo data (safe to re-run). Open http://localhost:5173:
+The Vite dev server proxies `/graphql`, `/upload` and `/files` to the API on port 4000, so the client uses the
+same relative URLs in development and production. `npm run seed` downloads a few sample images and creates demo data (safe to re-run). Open http://localhost:5173:
 
 | Email | Sees |
 | --- | --- |
@@ -45,21 +46,71 @@ Data is stored in `server/data/`: `galleria.db` (SQLite) and `uploads/` (photo f
   check and that expires within 1–2 hours. Portfolio photos are public.
   Unsharing blocks the API at once; a link the client already loaded keeps working until it expires (at most 2 hours).
 
-## Deploying
+## Deploying to a Linux server
+
+`deploy/install.sh` installs everything on a fresh **Ubuntu 22.04+ or Debian 12+** server (any provider,
+1 GB RAM is plenty) and is also how you update. Before running it:
+
+1. Point your domain's DNS **A/AAAA record** at the server, and make sure ports **80 and 443** are open.
+2. Have SMTP credentials ready (Postmark, Resend, Amazon SES, Mailgun, your email host…). Sign-in codes can't
+   reach clients without it.
+
+Then, on the server:
 
 ```bash
-cd gallery-app/server && npm run build && npm start
+git clone <your-repo-url> galleria
 ```
 
 ```bash
-cd gallery-app/client && VITE_API_URL=https://api.yourdomain.com/graphql npm run build
+cd galleria/gallery-app && sudo ./deploy/install.sh
 ```
 
-Serve `client/dist` from any static host with a fallback to `index.html`. With `NODE_ENV=production`, the server
-refuses to start unless `PHOTOGRAPHER_EMAIL`, `FILE_URL_SECRET`, `SMTP_HOST` and https `APP_URL` / `PUBLIC_API_URL`
-are set. Run it behind HTTPS (e.g. Caddy, nginx, or your platform's proxy) and set `TRUST_PROXY` to the number of
-proxies so rate limits see real client IPs.
+It asks for the domain, the photographer's email and the SMTP details, then:
 
-**Put `DATA_DIR` on a persistent disk and back it up** (the `.db` file and `uploads/` together). This setup is meant
-for a single server. To run several instances, move photos to S3/R2/GCS (swap the storage functions in
-`server/src/files.ts` for presigned URLs), the database to Postgres, and the rate-limit counters to Redis.
+- installs Node.js 24 and [Caddy](https://caddyserver.com) from their official apt repositories
+  (Caddy gets and renews the HTTPS certificate automatically)
+- builds the app as an unprivileged `galleria` user into `/opt/galleria/releases/<timestamp>`
+- runs it as a hardened systemd service (`galleria`) that can only write to `/var/lib/galleria`
+- writes config to `/etc/galleria/galleria.env` (readable by root and the service only) with a freshly
+  generated `FILE_URL_SECRET`
+- schedules a daily backup and checks `/healthz` before declaring success
+
+To skip the prompts (e.g. from automation), pass settings as variables plus `--non-interactive`:
+
+```bash
+sudo DOMAIN=photos.example.com PHOTOGRAPHER_EMAIL=you@example.com SMTP_HOST=smtp.postmarkapp.com SMTP_USER=xxx SMTP_PASS=xxx MAIL_FROM='Your Studio <photos@example.com>' ./deploy/install.sh --non-interactive
+```
+
+Already run your own web server? Use `--no-caddy` and proxy your domain to `http://127.0.0.1:4000`.
+
+### Updating
+
+```bash
+cd galleria && git pull && cd gallery-app && sudo ./deploy/install.sh
+```
+
+Your configuration and data are kept. The new version is built next to the old one and only switched in if it
+passes the health check; if it doesn't start, the script rolls back to the previous version automatically.
+The last 3 releases are kept. To change settings later, run `sudo ./deploy/install.sh --reconfigure`
+(current values are offered as defaults) or edit `/etc/galleria/galleria.env` and `sudo systemctl restart galleria`.
+
+### Day-to-day
+
+| Task | Command |
+| --- | --- |
+| Status / logs | `systemctl status galleria` · `journalctl -u galleria -f` |
+| HTTPS / proxy logs | `journalctl -u caddy -f` |
+| Back up now | `sudo systemctl start galleria-backup` |
+| List / restore backups | `sudo /opt/galleria/current/deploy/restore.sh [backup-name]` |
+
+**Backups** run daily at about 03:30 into `/var/backups/galleria/<timestamp>/` and are kept for 14 days. Each is a
+consistent SQLite snapshot plus the photos; unchanged photos are hard-linked between backups, so daily backups
+cost little extra disk. They are on the same disk as the app, so **also copy `/var/backups/galleria` off the server**
+(e.g. with rclone or restic to S3/B2, or your provider's volume snapshots). Restoring moves the current data aside
+rather than deleting it.
+
+### Scaling beyond one server
+
+This setup is a single server, which comfortably handles a photographer's client base. To run several
+instances, move photos to S3/R2/GCS (swap the storage functions in `server/src/files.ts` for presigned URLs),
+the database to Postgres, and the rate-limit counters to Redis.

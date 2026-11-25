@@ -1,5 +1,6 @@
-import { APP_URL, MAX_UPLOAD_MB, PORT, PUBLIC_API_URL, TMP_DIR, TRUST_PROXY, isProd } from './config' // must stay first
+import { APP_URL, CLIENT_DIST, HOST, MAX_UPLOAD_MB, PORT, PUBLIC_API_URL, TMP_DIR, TRUST_PROXY, isProd } from './config' // must stay first
 import fs from 'fs'
+import path from 'path'
 import express from 'express'
 import cors from 'cors'
 import multer from 'multer'
@@ -12,15 +13,42 @@ import { mailMode } from './mailer'
 import { Context, resolvers, typeDefs } from './schema'
 import * as store from './store'
 
+// Content Security Policy for the web app: only our own scripts, styles and API.
+const APP_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'", // React style={{}} attributes
+  `img-src 'self' data: blob: ${new URL(PUBLIC_API_URL).origin}`,
+  `connect-src 'self' ${new URL(PUBLIC_API_URL).origin}`,
+  "font-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ')
+
 async function main() {
+  // Leftovers from uploads interrupted by a crash or restart.
+  for (const f of fs.readdirSync(TMP_DIR)) fs.rmSync(path.join(TMP_DIR, f), { force: true, recursive: true })
+
   const app = express()
   app.set('trust proxy', TRUST_PROXY)
   app.disable('x-powered-by')
   app.use((_req, res, next) => {
     res.set('X-Content-Type-Options', 'nosniff')
     res.set('Referrer-Policy', 'no-referrer')
+    res.set('X-Frame-Options', 'DENY')
     if (isProd) res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
     next()
+  })
+
+  app.get('/healthz', (_req, res) => {
+    try {
+      store.db.prepare('SELECT 1').get()
+      res.set('Cache-Control', 'no-store').json({ ok: true })
+    } catch {
+      res.status(503).json({ ok: false })
+    }
   })
 
   const corsForApp = cors({ origin: APP_URL })
@@ -122,6 +150,29 @@ async function main() {
     })
   })
 
+  // ---- Web app (built client) ------------------------------------------------
+  const indexHtml = path.join(CLIENT_DIST, 'index.html')
+  if (fs.existsSync(indexHtml)) {
+    app.use(
+      express.static(CLIENT_DIST, {
+        index: false,
+        setHeaders: (res, file) => {
+          // Vite puts a content hash in asset names, so they can be cached forever.
+          if (file.includes(`${path.sep}assets${path.sep}`)) res.set('Cache-Control', 'public, max-age=31536000, immutable')
+        },
+      })
+    )
+    // Any other GET is a client-side route (e.g. /shoots/123): send the app.
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return next()
+      res.set('Cache-Control', 'no-cache')
+      res.set('Content-Security-Policy', APP_CSP)
+      res.sendFile(indexHtml)
+    })
+  } else if (isProd) {
+    console.warn(`Client build not found at ${CLIENT_DIST}; serving the API only.`)
+  }
+
   // Upload errors (too large, too many files) -> JSON instead of an HTML stack trace.
   app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (err instanceof multer.MulterError) {
@@ -132,11 +183,30 @@ async function main() {
     res.status(500).json({ error: 'Something went wrong' })
   })
 
-  app.listen(PORT, () => {
-    console.log(`🚀 Server ready at ${PUBLIC_API_URL}/graphql`)
+  const listening = () => {
+    console.log(`🚀 Server ready at ${PUBLIC_API_URL}/graphql (listening on ${HOST ?? '*'}:${PORT})`)
     console.log(`   Photographer account: ${PHOTOGRAPHER_EMAIL}`)
     if (mailMode === 'console') console.log('   SMTP not configured: sign-in codes will be printed here.')
-  })
+  }
+  const server = HOST ? app.listen(PORT, HOST, listening) : app.listen(PORT, listening)
+
+  // Finish in-flight requests, then close the database cleanly (systemd sends SIGTERM on stop/restart).
+  let stopping = false
+  const shutdown = (signal: string) => {
+    if (stopping) return
+    stopping = true
+    console.log(`${signal} received, shutting down…`)
+    const force = setTimeout(() => process.exit(1), 10_000)
+    force.unref()
+    server.close(async () => {
+      await apollo.stop().catch(() => {})
+      store.db.close()
+      process.exit(0)
+    })
+    server.closeIdleConnections()
+  }
+  process.on('SIGTERM', () => shutdown('SIGTERM'))
+  process.on('SIGINT', () => shutdown('SIGINT'))
 }
 
 main().catch((err) => {

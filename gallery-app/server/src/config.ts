@@ -13,12 +13,21 @@ export const TMP_DIR = path.join(DATA_DIR, 'tmp')
 for (const dir of [DATA_DIR, UPLOAD_DIR, TMP_DIR]) fs.mkdirSync(dir, { recursive: true })
 
 export const PORT = Number(process.env.PORT || 4000)
+/** Interface to listen on. In production only the local reverse proxy should reach the app. */
+export const HOST = process.env.HOST || (isProd ? '127.0.0.1' : undefined)
 /** Where the React app is served; used for CORS and links in emails. */
 export const APP_URL = (process.env.APP_URL || 'http://localhost:5173').replace(/\/$/, '')
-/** Public origin of this server; used to build photo URLs. */
-export const PUBLIC_API_URL = (process.env.PUBLIC_API_URL || `http://localhost:${PORT}`).replace(/\/$/, '')
-/** Set when running behind a reverse proxy / load balancer so req.ip is the real client IP. */
-export const TRUST_PROXY = process.env.TRUST_PROXY || (isProd ? '1' : 'loopback')
+/** Public origin of this server; used to build photo URLs. In production it defaults to APP_URL
+ *  because the server also serves the built client from the same domain. */
+export const PUBLIC_API_URL = (process.env.PUBLIC_API_URL || (isProd ? APP_URL : `http://localhost:${PORT}`)).replace(
+  /\/$/,
+  ''
+)
+/** Built React app to serve (client/dist). Skipped if the folder doesn't exist, e.g. in development. */
+export const CLIENT_DIST = path.resolve(process.env.CLIENT_DIST || path.join(__dirname, '..', '..', 'client', 'dist'))
+/** Which proxies to trust for the client IP (rate limits). The default trusts a reverse proxy on the
+ *  same machine, as set up by deploy/install.sh. Behind a CDN/load balancer, set it to the hop count. */
+export const TRUST_PROXY = process.env.TRUST_PROXY || 'loopback'
 
 export const MAX_UPLOAD_MB = Number(process.env.MAX_UPLOAD_MB || 50)
 
