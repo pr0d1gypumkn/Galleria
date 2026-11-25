@@ -1,131 +1,145 @@
-import { ApolloServer, gql } from 'apollo-server'
+import { APP_URL, MAX_UPLOAD_MB, PORT, PUBLIC_API_URL, TMP_DIR, TRUST_PROXY, isProd } from './config' // must stay first
+import fs from 'fs'
+import express from 'express'
+import cors from 'cors'
+import multer from 'multer'
+import { ApolloServer } from '@apollo/server'
+import { expressMiddleware } from '@as-integrations/express5'
+import { ApolloServerPluginLandingPageDisabled } from '@apollo/server/plugin/disabled'
+import { PHOTOGRAPHER_EMAIL, bearerToken, getSessionEmail } from './auth'
+import { filePath, readHead, safeFilename, saveFile, sniffImageType, verifySignature } from './files'
+import { mailMode } from './mailer'
+import { Context, resolvers, typeDefs } from './schema'
+import * as store from './store'
 
-// In-memory data stores (development only)
-const users = [
-  { id: 'admin', name: 'Administrator', role: 'ADMIN' },
-  { id: 'c1', name: 'Client One', role: 'CUSTOMER' },
-  { id: 'c2', name: 'Client Two', role: 'CUSTOMER' },
-]
+async function main() {
+  const app = express()
+  app.set('trust proxy', TRUST_PROXY)
+  app.disable('x-powered-by')
+  app.use((_req, res, next) => {
+    res.set('X-Content-Type-Options', 'nosniff')
+    res.set('Referrer-Policy', 'no-referrer')
+    if (isProd) res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+    next()
+  })
 
-const photos: Array<{ id: string; title: string; src: string; assignedTo: string[] }> = [
-  // 12 portfolio (public) photos - unassigned
-  { id: '1', title: 'Portfolio 1', src: 'https://picsum.photos/id/1001/800/600', assignedTo: [] },
-  { id: '2', title: 'Portfolio 2', src: 'https://picsum.photos/id/1002/800/600', assignedTo: [] },
-  { id: '3', title: 'Portfolio 3', src: 'https://picsum.photos/id/1003/800/600', assignedTo: [] },
-  { id: '4', title: 'Portfolio 4', src: 'https://picsum.photos/id/1004/800/600', assignedTo: [] },
-  { id: '5', title: 'Portfolio 5', src: 'https://picsum.photos/id/1005/800/600', assignedTo: [] },
-  { id: '6', title: 'Portfolio 6', src: 'https://picsum.photos/id/1006/800/600', assignedTo: [] },
-  { id: '7', title: 'Portfolio 7', src: 'https://picsum.photos/id/1008/800/600', assignedTo: [] },
-  { id: '8', title: 'Portfolio 8', src: 'https://picsum.photos/id/1009/800/600', assignedTo: [] },
-  { id: '9', title: 'Portfolio 9', src: 'https://picsum.photos/id/1010/800/600', assignedTo: [] },
-  { id: '10', title: 'Portfolio 10', src: 'https://picsum.photos/id/1012/800/600', assignedTo: [] },
-  { id: '11', title: 'Portfolio 11', src: 'https://picsum.photos/id/1013/800/600', assignedTo: [] },
-  { id: '12', title: 'Portfolio 12', src: 'https://picsum.photos/id/1014/800/600', assignedTo: [] },
+  const corsForApp = cors({ origin: APP_URL })
+  const sessionEmail = (req: express.Request) => getSessionEmail(bearerToken(req.headers.authorization))
 
-  // 6 photos assigned to client c1
-  { id: '13', title: 'Client1 - Photo 1', src: 'https://picsum.photos/id/1020/800/600', assignedTo: ['c1'] },
-  { id: '14', title: 'Client1 - Photo 2', src: 'https://picsum.photos/id/1021/800/600', assignedTo: ['c1'] },
-  { id: '15', title: 'Client1 - Photo 3', src: 'https://picsum.photos/id/1022/800/600', assignedTo: ['c1'] },
-  { id: '16', title: 'Client1 - Photo 4', src: 'https://picsum.photos/id/1023/800/600', assignedTo: ['c1'] },
-  { id: '17', title: 'Client1 - Photo 5', src: 'https://picsum.photos/id/1024/800/600', assignedTo: ['c1'] },
-  { id: '18', title: 'Client1 - Photo 6', src: 'https://picsum.photos/id/1025/800/600', assignedTo: ['c1'] },
+  // ---- GraphQL ---------------------------------------------------------------
+  const apollo = new ApolloServer<Context>({
+    typeDefs,
+    resolvers,
+    introspection: !isProd,
+    plugins: isProd ? [ApolloServerPluginLandingPageDisabled()] : [],
+  })
+  await apollo.start()
 
-  // 6 photos assigned to client c2
-  { id: '19', title: 'Client2 - Photo 1', src: 'https://picsum.photos/id/1030/800/600', assignedTo: ['c2'] },
-  { id: '20', title: 'Client2 - Photo 2', src: 'https://picsum.photos/id/1031/800/600', assignedTo: ['c2'] },
-  { id: '21', title: 'Client2 - Photo 3', src: 'https://picsum.photos/id/1032/800/600', assignedTo: ['c2'] },
-  { id: '22', title: 'Client2 - Photo 4', src: 'https://picsum.photos/id/1033/800/600', assignedTo: ['c2'] },
-  { id: '23', title: 'Client2 - Photo 5', src: 'https://picsum.photos/id/1034/800/600', assignedTo: ['c2'] },
-  { id: '24', title: 'Client2 - Photo 6', src: 'https://picsum.photos/id/1035/800/600', assignedTo: ['c2'] },
-]
+  app.use(
+    '/graphql',
+    corsForApp,
+    express.json({ limit: '100kb' }),
+    expressMiddleware(apollo, {
+      context: async ({ req }) => {
+        const token = bearerToken(req.headers.authorization)
+        return { token, email: getSessionEmail(token), ip: req.ip || 'unknown' }
+      },
+    })
+  )
 
-const typeDefs = gql`
-  enum Role {
-    ADMIN
-    CUSTOMER
-  }
+  // ---- Uploads (photographer only) --------------------------------------------
+  // POST /upload  multipart/form-data  fields: shootId (omit for portfolio), photos[] (files)
+  const upload = multer({
+    dest: TMP_DIR,
+    limits: { fileSize: MAX_UPLOAD_MB * 1024 * 1024, files: 100, fields: 5 },
+  })
 
-  type User {
-    id: ID!
-    name: String!
-    role: Role!
-  }
-
-  type Photo {
-    id: ID!
-    title: String!
-    src: String!
-    assignedTo: [ID!]!
-  }
-
-  type Query {
-    users: [User!]!
-    photos: [Photo!]!            # admin: all photos
-    photosForUser(userId: ID!): [Photo!]!  # photos assigned to a user
-    publicPhotos: [Photo!]!      # photos with no assigned customers (portfolio)
-  }
-
-  type Mutation {
-    addPhoto(title: String!, src: String!): Photo!     # admin only
-    assignPhoto(photoId: ID!, userId: ID!): Photo!    # admin only
-  }
-`
-
-// Simple helper for id generation
-let nextPhotoId = photos.length + 1
-const genId = () => String(nextPhotoId++)
-
-const resolvers = {
-  Query: {
-    users: () => users,
-    photos: (_: any, __: any, context: any) => {
-      // Only admin can fetch all photos
-      if (context.user && context.user.role === 'ADMIN') return photos
-      // otherwise return empty or restrict; require explicit photosForUser for non-admin
-      return []
+  app.options('/upload', corsForApp)
+  app.post(
+    '/upload',
+    corsForApp,
+    // Check who is uploading before accepting any bytes.
+    (req, res, next) => {
+      if (sessionEmail(req) !== PHOTOGRAPHER_EMAIL) return void res.status(403).json({ error: 'Photographer only' })
+      next()
     },
-    photosForUser: (_: any, { userId }: { userId: string }) => {
-      return photos.filter((p) => p.assignedTo.includes(userId))
-    },
-    publicPhotos: () => {
-      return photos.filter((p) => p.assignedTo.length === 0)
-    },
-  },
-  Mutation: {
-    addPhoto: (_: any, { title, src }: { title: string; src: string }, context: any) => {
-      if (!context.user || context.user.role !== 'ADMIN') {
-        throw new Error('Not authorized: admin only')
+    upload.array('photos'),
+    (req, res) => {
+      const files = (req.files as Express.Multer.File[]) || []
+      const cleanup = () => files.forEach((f) => fs.rm(f.path, { force: true }, () => {}))
+
+      const shootId = typeof req.body?.shootId === 'string' && req.body.shootId ? req.body.shootId : null
+      if (shootId && !store.findShoot(shootId)) {
+        cleanup()
+        return void res.status(404).json({ error: 'Shoot not found' })
       }
-      const newPhoto = { id: genId(), title, src, assignedTo: [] }
-      photos.push(newPhoto)
-      return newPhoto
-    },
-    assignPhoto: (_: any, { photoId, userId }: { photoId: string; userId: string }, context: any) => {
-      if (!context.user || context.user.role !== 'ADMIN') {
-        throw new Error('Not authorized: admin only')
+      if (files.length === 0) return void res.status(400).json({ error: 'No files received' })
+
+      const added: string[] = []
+      const rejected: { name: string; reason: string }[] = []
+      for (const f of files) {
+        const contentType = sniffImageType(readHead(f.path))
+        if (!contentType) {
+          rejected.push({ name: f.originalname, reason: 'Not a JPEG, PNG, WebP, GIF or AVIF image' })
+          fs.rm(f.path, { force: true }, () => {})
+          continue
+        }
+        const key = saveFile(f.path)
+        const title = f.originalname.replace(/\.[^.]+$/, '').slice(0, 200) || 'Untitled'
+        const photo = store.insertPhoto({
+          shoot_id: shootId,
+          title,
+          file_key: key,
+          content_type: contentType,
+          size: f.size,
+          original_name: f.originalname.slice(0, 255),
+        })
+        added.push(photo.id)
       }
-      const photo = photos.find((p) => p.id === photoId)
-      if (!photo) throw new Error('Photo not found')
-      if (!users.find((u) => u.id === userId)) throw new Error('User not found')
-      if (!photo.assignedTo.includes(userId)) photo.assignedTo.push(userId)
-      return photo
-    },
-  },
+      res.status(added.length ? 201 : 400).json({ added, rejected })
+    }
+  )
+
+  // ---- Files ------------------------------------------------------------------
+  // Portfolio photos are public. Shoot photos need a valid, unexpired signature, which the
+  // API only hands out to the photographer or to clients the shoot is shared with.
+  app.get('/files/:id', (req, res) => {
+    const photo = store.findPhoto(req.params.id)
+    const isPublic = photo?.shoot_id === null
+    const q = req.query as Record<string, string | undefined>
+    if (!photo || (!isPublic && !verifySignature(photo.id, q.exp, q.sig))) {
+      return void res.status(404).send('Not found')
+    }
+
+    const maxAge = isPublic ? 86400 : Math.max(0, Math.floor((Number(q.exp) - Date.now()) / 1000))
+    res.set('Cache-Control', `${isPublic ? 'public' : 'private'}, max-age=${maxAge}`)
+    res.set('Content-Security-Policy', "default-src 'none'")
+    res.set('Cross-Origin-Resource-Policy', 'cross-origin')
+    res.type(photo.content_type)
+    if (q.dl === '1') res.attachment(safeFilename(photo.original_name, photo.content_type))
+    res.sendFile(filePath(photo.file_key), (err) => {
+      if (err && !res.headersSent) res.status(404).send('Not found')
+    })
+  })
+
+  // Upload errors (too large, too many files) -> JSON instead of an HTML stack trace.
+  app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    if (err instanceof multer.MulterError) {
+      const msg = err.code === 'LIMIT_FILE_SIZE' ? `Each photo must be under ${MAX_UPLOAD_MB} MB` : err.message
+      return void res.status(400).json({ error: msg })
+    }
+    console.error(err)
+    res.status(500).json({ error: 'Something went wrong' })
+  })
+
+  app.listen(PORT, () => {
+    console.log(`🚀 Server ready at ${PUBLIC_API_URL}/graphql`)
+    console.log(`   Photographer account: ${PHOTOGRAPHER_EMAIL}`)
+    if (mailMode === 'console') console.log('   SMTP not configured: sign-in codes will be printed here.')
+  })
 }
 
-// Read acting user from headers (development convenience only)
-const server = new ApolloServer({
-  typeDefs,
-  resolvers,
-  context: ({ req }) => {
-    const userId = req.headers['x-user-id'] as string | undefined
-    const userRole = req.headers['x-user-role'] as string | undefined
-    const user = userId ? users.find((u) => u.id === userId) : undefined
-    // if headers provide role but userId not found, still allow header-driven role for quick testing
-    return { user: user || (userId ? { id: userId, role: userRole || 'CUSTOMER' } : undefined) }
-  },
-})
-
-server.listen({ port: 4000 }).then(({ url }) => {
-  console.log(`🚀 Server ready at ${url}`)
+main().catch((err) => {
+  console.error(err)
+  process.exit(1)
 })

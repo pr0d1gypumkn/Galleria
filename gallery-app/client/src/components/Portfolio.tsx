@@ -1,24 +1,50 @@
 import React from 'react'
-import { gql, useQuery } from '@apollo/client'
+import { gql, useMutation, useQuery } from '@apollo/client'
+import { useViewer } from '../auth'
+import PhotoUploader from './PhotoUploader'
 
-const GET_PORTFOLIO = gql`query GetPortfolio { publicPhotos { id title src assignedTo } }`
+const GET_PORTFOLIO = gql`query GetPortfolio { publicPhotos { id title src } }`
+const REMOVE_PHOTO = gql`mutation RemovePortfolioPhoto($photoId: ID!) { removePhoto(photoId: $photoId) }`
 
 export default function Portfolio() {
-  const { data, loading, error } = useQuery(GET_PORTFOLIO)
-  if (loading) return <p>Loading portfolio...</p>
-  if (error) return <p>Error: {error.message}</p>
+  const { viewer } = useViewer()
+  const { data, loading, error, refetch } = useQuery(GET_PORTFOLIO)
+  const [removePhoto] = useMutation(REMOVE_PHOTO, { refetchQueries: [GET_PORTFOLIO] })
+
+  if (loading) return <p className="muted">Loading portfolio…</p>
+  if (error) return <p className="error">{error.message}</p>
 
   return (
-    <div>
+    <div className="stack-lg">
       <h2>Portfolio</h2>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
-        {data.publicPhotos.map((p: any) => (
-          <div key={p.id}>
-            <img src={p.src} alt={p.title} style={{ width: '100%', height: 180, objectFit: 'cover' }} />
-            <div>{p.title}</div>
-          </div>
-        ))}
-      </div>
+      {viewer?.isPhotographer && (
+        <>
+          <p className="muted small">Portfolio photos are public: anyone can see them without signing in.</p>
+          <PhotoUploader onUploaded={() => refetch()} />
+        </>
+      )}
+      {data.publicPhotos.length === 0 ? (
+        <p className="muted">No portfolio photos yet.</p>
+      ) : (
+        <div className="grid">
+          {data.publicPhotos.map((p: any) => (
+            <figure key={p.id} className="photo">
+              <img src={p.src} alt={p.title} loading="lazy" />
+              {viewer?.isPhotographer && (
+                <figcaption>
+                  <span>{p.title}</span>
+                  <button
+                    className="link danger"
+                    onClick={() => confirm(`Remove "${p.title}" from the portfolio?`) && removePhoto({ variables: { photoId: p.id } })}
+                  >
+                    Remove
+                  </button>
+                </figcaption>
+              )}
+            </figure>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
