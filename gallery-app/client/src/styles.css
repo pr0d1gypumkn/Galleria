@@ -72,3 +72,78 @@ button.link.danger { color: var(--danger) }
 .dropzone { border-style: dashed }
 .dropzone.dragging { border-color: var(--text) }
 progress { width: 100% }
+
+/* ---- Shared bits used by optional features ---- */
+:root { --ok: #15803d; --ok-bg: #dcfce7; --warn: #92400e; --warn-bg: #fef3c7; --bad-bg: #fee2e2 }
+@media (prefers-color-scheme: dark) {
+  :root { --ok: #86efac; --ok-bg: #14532d; --warn: #fde68a; --warn-bg: #713f12; --bad-bg: #7f1d1d }
+}
+a.button { display: inline-block; text-decoration: none; padding: 10px 16px; border-radius: 8px; background: var(--accent); color: var(--accent-text) }
+button.secondary, a.button.secondary { background: none; color: var(--text); border: 1px solid var(--border) }
+.row.start { justify-content: flex-start }
+.row.wrap { flex-wrap: wrap }
+select, textarea { font: inherit; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); min-width: 0 }
+textarea { width: 100%; resize: vertical }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted) }
+label input, label select, label textarea { color: var(--text); font-size: 16px }
+.pre { white-space: pre-line }
+.strong { font-weight: 600; color: var(--text) }
+ul.plain { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px }
+.notice { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: var(--radius); background: var(--warn-bg); color: var(--warn) }
+.notice.ok { background: var(--ok-bg); color: var(--ok) }
+.notice button.link { color: inherit; text-decoration: none }
+
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; vertical-align: middle; background: var(--border); color: var(--text) }
+.badge-sent { background: var(--warn-bg); color: var(--warn) }
+.badge-paid { background: var(--ok-bg); color: var(--ok) }
+.badge-overdue { background: var(--bad-bg); color: var(--danger) }
+.badge-void { color: var(--muted) }
+
+.table-wrap { overflow-x: auto; padding: 0 }
+.card.table-wrap { padding: 4px 0 }
+.table { width: 100%; border-collapse: collapse; font-size: 14px }
+.table th { text-align: left; font-weight: 500; color: var(--muted); font-size: 13px }
+.table th, .table td { padding: 10px 16px; border-bottom: 1px solid var(--border) }
+.table tbody tr:last-child td { border-bottom: 0 }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap }
+.table.compact th, .table.compact td { white-space: nowrap }
+.truncate { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px }
+.form-grid .full { grid-column: 1 / -1; margin: 0 }
+.tax-row { align-items: stretch }
+.tax-row label:first-child { flex: 2 }
+.tax-row label:last-child { flex: 1 }
+.items { display: flex; flex-direction: column; gap: 8px }
+.item-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px 120px 110px 24px; gap: 8px; align-items: center }
+.item-head { padding: 0 2px }
+
+.totals { display: grid; grid-template-columns: auto auto; justify-content: end; gap: 6px 24px; margin: 8px 0 0 }
+.totals dt { color: var(--muted) }
+.totals dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums }
+
+.invoice { display: flex; flex-direction: column; gap: 20px }
+.invoice-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 20px }
+.invoice-meta dl { display: grid; grid-template-columns: auto auto; gap: 4px 16px; margin: 8px 0 0; font-size: 14px }
+.invoice-meta dt { color: var(--muted) }
+.invoice-meta dd { margin: 0 }
+.invoice .table th:first-child, .invoice .table td:first-child { padding-left: 0 }
+.invoice .table th:last-child, .invoice .table td:last-child { padding-right: 0 }
+.invoice-notes { border-top: 1px solid var(--border); padding-top: 16px; margin: 0 }
+
+@media (max-width: 900px) {
+  .hide-narrow { display: none }
+}
+@media (max-width: 640px) {
+  .item-row { grid-template-columns: minmax(0, 1fr) 56px 96px 24px }
+  .item-row > .num { display: none }
+  .item-head > span:nth-child(4) { display: none }
+}
+
+@media print {
+  .nav, .no-print, .no-print * { display: none !important }
+  body { background: #fff; color: #000 }
+  .app { padding: 0 }
+  .card.invoice { border: 0; padding: 0 }
+  .badge { border: 1px solid #999; background: none; color: #000 }
+}

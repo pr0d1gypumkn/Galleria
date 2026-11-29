@@ -33,6 +33,15 @@ fi
 grep -q 'Refusing to start' "$LOG" || fail "missing-config error not reported"
 echo "ok   refuses to start without required config"
 
+# Turning on online payments in production without Stripe keys must also stop it.
+if (cd "$APP_DIR/server" && env -i PATH="$PATH" NODE_ENV=production DATA_DIR="$DATA_DIR" \
+  PHOTOGRAPHER_EMAIL=photographer@example.com FILE_URL_SECRET=smoke-test-secret-0123456789-0123456789 \
+  APP_URL=https://galleria.example SMTP_HOST=localhost FEATURE_PAYMENTS=true node dist/index.js) >"$LOG" 2>&1; then
+  fail "started with payments on but no Stripe keys"
+fi
+grep -q 'STRIPE_SECRET_KEY' "$LOG" || fail "missing Stripe key not reported"
+echo "ok   refuses payments without Stripe keys"
+
 (
   cd "$APP_DIR/server"
   exec env -i PATH="$PATH" NODE_ENV=production PORT="$PORT" DATA_DIR="$DATA_DIR" \

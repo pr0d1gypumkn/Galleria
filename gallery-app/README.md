@@ -21,9 +21,9 @@ same relative URLs in development and production. `npm run seed` downloads a few
 
 | Email | Sees |
 | --- | --- |
-| `photographer@example.com` | everything; creates shoots, uploads photos, shares/unshares, manages the portfolio |
-| `client1@example.com` | "Harbour Engagement" only |
-| `client2@example.com` | "Studio Headshots" only |
+| `photographer@example.com` | everything; creates shoots, uploads photos, shares/unshares, manages the portfolio and invoices |
+| `client1@example.com` | "Harbour Engagement" only, plus its unpaid invoice |
+| `client2@example.com` | "Studio Headshots" only, plus its paid invoice |
 
 Without SMTP configured, codes and share emails are **printed in the server terminal**.
 Settings live in `server/.env` (see `server/.env.example`).
@@ -38,7 +38,8 @@ cd gallery-app/server && npm test
 
 The server tests ([Vitest](https://vitest.dev)) start the real app on a random port with a throwaway database and a
 fake mailer, then exercise it over HTTP the way the browser does: the sign-in flow and its limits, which shoots
-each person can see, uploads, signed photo links and deletion. Each test file gets its own database, so they don't
+each person can see, uploads, signed photo links and deletion, invoicing, payments (including signed
+Stripe webhooks, checked locally without network access), and the app with every optional feature switched off. Each test file gets its own database, so they don't
 depend on each other. `npm run test:watch` re-runs them as you edit.
 
 `deploy/smoke-test.sh` starts a production build and checks it refuses to start without config and that it
@@ -67,6 +68,47 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request:
   Shoot photos are served from `GET /files/:id` only with an HMAC-signed link that the API hands out after the access
   check and that expires within 1–2 hours. Portfolio photos are public.
   Unsharing blocks the API at once; a link the client already loaded keeps working until it expires (at most 2 hours).
+
+## Optional features: invoicing and online payments
+
+Both are self-contained modules you can switch on or off with one setting in `server/.env` (or
+`/etc/galleria/galleria.env` on a server; `sudo ./deploy/install.sh --reconfigure` also asks).
+
+| Setting | Default | What it adds |
+| --- | --- | --- |
+| `FEATURE_INVOICES` | `true` | Invoices for clients, optionally tied to a shoot: line items, tax, due dates, numbering (`INV-0001`), email delivery, a printable/PDF view, and recording payments received by e-transfer, cash or cheque. Clients see their invoices once sent and get a receipt when paid. |
+| `FEATURE_PAYMENTS` | `false` | A **Pay by card** button on unpaid invoices, using [Stripe Checkout](https://stripe.com/payments/checkout). Needs `FEATURE_INVOICES`. |
+
+Switching a feature off removes its screens, nav links, API fields, routes and email messages. Its
+tables aren't even created if it was never on. Existing invoices stay in the database and come back
+when it's switched on again. The server refuses to start with an invalid combination, for example
+payments without invoices, or payments in production without Stripe keys.
+
+**How payments work:** the client is sent to Stripe's hosted checkout page, so card details never touch
+this server. The invoice is only marked paid when Stripe's **signed webhook** confirms it, never because
+the browser came back to the success page. Duplicate notifications are ignored, and a payment in the
+wrong currency, or of less than the amount due, doesn't close the invoice. To set it up:
+
+1. In the Stripe dashboard, copy your secret key into `STRIPE_SECRET_KEY`.
+2. Add a webhook endpoint `https://<your domain>/payments/stripe/webhook` for the events
+   `checkout.session.completed` and `checkout.session.async_payment_succeeded`. Put its signing secret in
+   `STRIPE_WEBHOOK_SECRET`.
+3. Set `FEATURE_PAYMENTS=true` and restart.
+
+In development with no Stripe key, **Pay** opens a built-in test checkout instead (clearly marked, no
+money moves), so the whole flow can be tried locally. Start the server with `FEATURE_PAYMENTS=true npm run dev`.
+To use Stripe's own test mode locally, set `sk_test_…` keys and run
+`stripe listen --forward-to localhost:4000/payments/stripe/webhook`.
+
+Other invoice settings: `BUSINESS_NAME`, `BUSINESS_DETAILS`, `CURRENCY` (default `CAD`),
+`INVOICE_TAX_RATE` / `INVOICE_TAX_LABEL` (e.g. `5` / `GST`), `INVOICE_DUE_DAYS`, `INVOICE_PREFIX`. See
+`server/.env.example`.
+
+**Adding another feature:** write a server module that exports a `Feature`
+(`server/src/features/types.ts`) and a client module that exports a `ClientFeature`
+(`client/src/featureKit.tsx`), then list each in its `features/index.ts`. A feature can add GraphQL
+types and fields, HTTP routes, database tables, pages and nav links, and UI in the slots core pages
+expose. It can also let more people sign in.
 
 ## Deploying to a Linux server
 

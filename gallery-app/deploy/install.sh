@@ -45,6 +45,8 @@ Usage: sudo $0 [options]
 
 Environment variables (used instead of prompting):
   DOMAIN PHOTOGRAPHER_EMAIL SMTP_HOST SMTP_PORT SMTP_SECURE SMTP_USER SMTP_PASS MAIL_FROM PORT MAX_UPLOAD_MB
+  FEATURE_INVOICES BUSINESS_NAME BUSINESS_DETAILS CURRENCY INVOICE_TAX_RATE INVOICE_TAX_LABEL
+  FEATURE_PAYMENTS STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET
 EOF
 }
 
@@ -134,6 +136,15 @@ ask() { # ask VAR "Prompt" [default] [secret]
   printf -v "$var" '%s' "${value:-$default}"
 }
 
+normalize_bool() { # normalize_bool VAR: yes/y/on/1/true -> true, no/n/off/0/false -> false
+  local v=${!1,,}
+  case $v in
+    y | yes | on | 1 | true) printf -v "$1" true ;;
+    n | no | off | 0 | false) printf -v "$1" false ;;
+    *) die "$1 must be yes or no (got '${!1}')" ;;
+  esac
+}
+
 env_quote() { # double-quote a value for a systemd EnvironmentFile
   local v=${1//\\/\\\\}
   v=${v//\"/\\\"}
@@ -175,6 +186,30 @@ configure() {
   ask MAX_UPLOAD_MB "Maximum size per photo in MB" "50"
   PORT=${PORT:-${CURRENT_PORT:-4000}}
 
+  # Optional features (see README: "Optional features").
+  ask FEATURE_INVOICES "Enable invoicing? (yes/no)" "true"
+  normalize_bool FEATURE_INVOICES
+  if [[ $FEATURE_INVOICES == true ]]; then
+    ask BUSINESS_NAME "Business name shown on invoices" "Galleria"
+    ask BUSINESS_DETAILS "Address / tax number for invoices (type \\n between lines; blank for none)"
+    ask CURRENCY "Invoice currency (3-letter code)" "CAD"
+    ask INVOICE_TAX_RATE "Default sales tax % on invoices (e.g. 5 for GST, 0 for none)" "0"
+    ask INVOICE_TAX_LABEL "Name of that tax" "Tax"
+    ask FEATURE_PAYMENTS "Accept card payments online with Stripe? (yes/no)" "false"
+    normalize_bool FEATURE_PAYMENTS
+  else
+    FEATURE_PAYMENTS=false
+  fi
+  if [[ $FEATURE_PAYMENTS == true ]]; then
+    if [[ $INTERACTIVE == 1 ]]; then
+      echo "  Stripe keys are under dashboard.stripe.com > Developers. Add a webhook endpoint for"
+      echo "  https://${DOMAIN:-your-domain}/payments/stripe/webhook with the events checkout.session.completed"
+      echo "  and checkout.session.async_payment_succeeded, then copy its signing secret (whsec_...)."
+    fi
+    ask STRIPE_SECRET_KEY "Stripe secret key (sk_live_... or sk_test_...)" "" secret
+    ask STRIPE_WEBHOOK_SECRET "Stripe webhook signing secret (whsec_...)" "" secret
+  fi
+
   DOMAIN=${DOMAIN#https://}
   DOMAIN=${DOMAIN#http://}
   DOMAIN=${DOMAIN%/}
@@ -184,6 +219,15 @@ configure() {
   [[ -n ${SMTP_HOST:-} ]] || die "SMTP_HOST is required so clients can receive sign-in codes"
   [[ $SMTP_PORT =~ ^[0-9]+$ && $PORT =~ ^[0-9]+$ && $MAX_UPLOAD_MB =~ ^[0-9]+$ ]] || die "Ports and sizes must be numbers"
   [[ $SMTP_SECURE == true || $SMTP_SECURE == false ]] || die "SMTP_SECURE must be true or false"
+  if [[ $FEATURE_INVOICES == true ]]; then
+    CURRENCY=${CURRENCY^^}
+    [[ $CURRENCY =~ ^[A-Z]{3}$ ]] || die "CURRENCY must be a 3-letter code like CAD or USD"
+    [[ $INVOICE_TAX_RATE =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "INVOICE_TAX_RATE must be a number like 5 or 13"
+  fi
+  if [[ $FEATURE_PAYMENTS == true ]]; then
+    [[ ${STRIPE_SECRET_KEY:-} =~ ^(sk|rk)_(live|test)_ ]] || die "STRIPE_SECRET_KEY must start with sk_live_ or sk_test_"
+    [[ ${STRIPE_WEBHOOK_SECRET:-} == whsec_* ]] || die "STRIPE_WEBHOOK_SECRET must start with whsec_"
+  fi
 
   # Keep the signing secret across reconfigures, or every photo link changes.
   FILE_URL_SECRET=${FILE_URL_SECRET:-${CURRENT_FILE_URL_SECRET:-$(openssl rand -base64 48 | tr -d '\n')}}
@@ -207,6 +251,21 @@ configure() {
     echo "SMTP_USER=$(env_quote "${SMTP_USER:-}")"
     echo "SMTP_PASS=$(env_quote "${SMTP_PASS:-}")"
     echo "MAIL_FROM=$(env_quote "$MAIL_FROM")"
+    echo
+    echo "# Optional features"
+    echo "FEATURE_INVOICES=$FEATURE_INVOICES"
+    if [[ $FEATURE_INVOICES == true ]]; then
+      echo "BUSINESS_NAME=$(env_quote "$BUSINESS_NAME")"
+      echo "BUSINESS_DETAILS=$(env_quote "${BUSINESS_DETAILS:-}")"
+      echo "CURRENCY=$CURRENCY"
+      echo "INVOICE_TAX_RATE=$INVOICE_TAX_RATE"
+      echo "INVOICE_TAX_LABEL=$(env_quote "$INVOICE_TAX_LABEL")"
+    fi
+    echo "FEATURE_PAYMENTS=$FEATURE_PAYMENTS"
+    if [[ $FEATURE_PAYMENTS == true ]]; then
+      echo "STRIPE_SECRET_KEY=$(env_quote "$STRIPE_SECRET_KEY")"
+      echo "STRIPE_WEBHOOK_SECRET=$(env_quote "$STRIPE_WEBHOOK_SECRET")"
+    fi
   } >"$tmp"
   install -m 0640 -o root -g "$APP_USER" "$tmp" "$ENV_FILE"
   rm -f "$tmp"
@@ -436,8 +495,14 @@ $(printf '\033[1;32m')Galleria is running.$(printf '\033[0m')
   Logs:          journalctl -u galleria -f
   Update:        git pull && sudo $SRC_DIR/deploy/install.sh
   Restore:       sudo $INSTALL_DIR/current/deploy/restore.sh <backup>
+  Invoicing:     ${FEATURE_INVOICES:-true}      Online payments: ${FEATURE_PAYMENTS:-false}
 
 EOF
+  if [[ ${FEATURE_PAYMENTS:-false} == true ]]; then
+    echo "  Stripe webhook URL: https://$DOMAIN/payments/stripe/webhook"
+    echo "  (events: checkout.session.completed, checkout.session.async_payment_succeeded)"
+    echo
+  fi
   if [[ $USE_CADDY == 1 ]]; then
     echo "  HTTPS certificates are issued automatically once $DOMAIN points to this server ($ip)"
     echo "  and ports 80/443 are reachable. Check progress with: journalctl -u caddy -f"

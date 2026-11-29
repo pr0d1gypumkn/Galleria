@@ -1,7 +1,70 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "server", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "gallery-app/server", "run", "dev"], "port": 4000 },
-    { "name": "client", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "gallery-app/client", "run", "dev"], "port": 5173 }
+    {
+      "name": "server",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "gallery-app/server",
+        "run",
+        "dev"
+      ],
+      "port": 4000
+    },
+    {
+      "name": "client",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "gallery-app/client",
+        "run",
+        "dev"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "server-payments",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "FEATURE_PAYMENTS=true",
+        "APP_URL=http://localhost:5174",
+        "npm",
+        "--prefix",
+        "gallery-app/server",
+        "run",
+        "dev"
+      ],
+      "port": 4000
+    },
+    {
+      "name": "client-preview",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "gallery-app/client",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5174",
+        "--strictPort"
+      ],
+      "port": 5174
+    },
+    {
+      "name": "server-core",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "FEATURE_INVOICES=false",
+        "APP_URL=http://localhost:5174",
+        "npm",
+        "--prefix",
+        "gallery-app/server",
+        "run",
+        "dev"
+      ],
+      "port": 4000
+    }
   ]
 }

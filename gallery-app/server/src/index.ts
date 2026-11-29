@@ -3,6 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import { createApp } from './app'
 import { PHOTOGRAPHER_EMAIL } from './auth'
+import { features } from './features'
 import { mailMode } from './mailer'
 import * as store from './store'
 
@@ -15,6 +16,7 @@ async function main() {
   const listening = () => {
     console.log(`🚀 Server ready at ${PUBLIC_API_URL}/graphql (listening on ${HOST ?? '*'}:${PORT})`)
     console.log(`   Photographer account: ${PHOTOGRAPHER_EMAIL}`)
+    console.log(`   Features: ${features.map((f) => f.describe?.() ?? f.name).join(', ') || 'none'}`)
     if (mailMode === 'console') console.log('   SMTP not configured: sign-in codes will be printed here.')
   }
   const server = HOST ? app.listen(PORT, HOST, listening) : app.listen(PORT, listening)

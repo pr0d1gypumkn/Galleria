@@ -10,6 +10,7 @@ import { expressMiddleware } from '@as-integrations/express5'
 import { ApolloServerPluginLandingPageDisabled } from '@apollo/server/plugin/disabled'
 import { PHOTOGRAPHER_EMAIL, bearerToken, getSessionEmail } from './auth'
 import { filePath, readHead, safeFilename, saveFile, sniffImageType, verifySignature } from './files'
+import { features } from './features'
 import { Context, resolvers, typeDefs } from './schema'
 import * as store from './store'
 
@@ -53,8 +54,8 @@ export async function createApp() {
 
   // ---- GraphQL ---------------------------------------------------------------
   const apollo = new ApolloServer<Context>({
-    typeDefs,
-    resolvers,
+    typeDefs: [typeDefs, ...features.flatMap((f) => (f.typeDefs ? [f.typeDefs] : []))],
+    resolvers: [resolvers, ...features.flatMap((f) => (f.resolvers ? [f.resolvers] : []))],
     introspection: !isProd,
     plugins: isProd ? [ApolloServerPluginLandingPageDisabled()] : [],
   })
@@ -146,6 +147,9 @@ export async function createApp() {
       if (err && !res.headersSent) res.status(404).send('Not found')
     })
   })
+
+  // ---- Optional features (payment webhooks etc.) --------------------------------
+  for (const f of features) f.routes?.(app)
 
   // ---- Web app (built client) ------------------------------------------------
   const indexHtml = path.join(CLIENT_DIST, 'index.html')

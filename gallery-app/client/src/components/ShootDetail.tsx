@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { gql, useMutation, useQuery } from '@apollo/client'
 import { useViewer } from '../auth'
+import { Slot } from '../featureKit'
 import { SHOOTS } from './Shoots'
 import PhotoUploader from './PhotoUploader'
 
@@ -106,6 +107,8 @@ export default function ShootDetail() {
           <PhotoUploader shootId={shoot.id} onUploaded={() => refetch()} />
         </div>
       )}
+
+      <Slot name="shoot.panel" shoot={shoot} isOwner={Boolean(isOwner)} />
 
       {shoot.photos.length === 0 ? (
         <p className="muted">No photos in this shoot yet.</p>

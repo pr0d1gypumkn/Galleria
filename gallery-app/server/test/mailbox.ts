@@ -1,5 +1,5 @@
 // Emails the app "sent" during a test run (the real mailer is replaced in setup.ts).
-export type Mail = { to: string; kind: 'otp' | 'share'; code?: string; link?: string }
+export type Mail = { to: string; kind: 'otp' | 'share' | 'email'; code?: string; link?: string; subject?: string; text?: string }
 
 export const mailbox: Mail[] = []
 

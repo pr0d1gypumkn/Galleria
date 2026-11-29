@@ -11,7 +11,11 @@ process.env.PHOTOGRAPHER_EMAIL = 'photographer@example.com'
 process.env.FILE_URL_SECRET = 'test-secret-for-signing-photo-urls-0123456789'
 process.env.APP_URL = 'http://localhost:5173'
 process.env.CLIENT_DIST = path.join(dataDir, 'no-client-build')
-delete process.env.SMTP_HOST
+// Empty rather than deleted, so a developer's server/.env can't fill them in (it never overrides).
+// Features start at their defaults; a test file can change them in vi.hoisted(), which runs after this.
+for (const key of ['SMTP_HOST', 'FEATURE_INVOICES', 'FEATURE_PAYMENTS', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'CURRENCY']) {
+  process.env[key] = ''
+}
 
 vi.mock('../src/mailer', async () => {
   const { mailbox } = await import('./mailbox')
@@ -19,6 +23,7 @@ vi.mock('../src/mailer', async () => {
     mailMode: 'console',
     sendOtpEmail: async (to: string, code: string) => void mailbox.push({ to, kind: 'otp', code }),
     sendShareEmail: async (to: string, _title: string, link: string) => void mailbox.push({ to, kind: 'share', link }),
+    sendEmail: async (to: string, subject: string, text: string) => void mailbox.push({ to, kind: 'email', subject, text }),
   }
 })
 

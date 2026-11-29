@@ -16,7 +16,8 @@ const transport = smtpConfigured
 
 const FROM = process.env.MAIL_FROM || 'Galleria <no-reply@localhost>'
 
-async function send(to: string, subject: string, text: string) {
+/** Plain-text email. Used by the core app and by optional features (invoices, payments). */
+export async function sendEmail(to: string, subject: string, text: string) {
   if (!transport) {
     console.log(`\n📧 [dev mail] to=${to}\n   subject: ${subject}\n   ${text.replace(/\n/g, '\n   ')}\n`)
     return
@@ -25,7 +26,7 @@ async function send(to: string, subject: string, text: string) {
 }
 
 export function sendOtpEmail(to: string, code: string, ttlMinutes: number) {
-  return send(
+  return sendEmail(
     to,
     `Your Galleria sign-in code: ${code}`,
     `Your one-time sign-in code is ${code}.\n\nIt expires in ${ttlMinutes} minutes. If you didn't request it, you can ignore this email.`
@@ -33,7 +34,7 @@ export function sendOtpEmail(to: string, code: string, ttlMinutes: number) {
 }
 
 export function sendShareEmail(to: string, shootTitle: string, link: string) {
-  return send(
+  return sendEmail(
     to,
     `Your photos are ready: ${shootTitle}`,
     `Your photographer has shared "${shootTitle}" with you.\n\nView it here: ${link}\n\nYou'll be asked for this email address and a one-time code we'll send you.`

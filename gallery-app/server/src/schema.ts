@@ -1,13 +1,28 @@
-import { GraphQLError } from 'graphql'
 import { APP_URL } from './config'
 import { OTP_TTL_MINUTES, PHOTOGRAPHER_EMAIL, createSession, destroySession, issueOtp, verifyOtp } from './auth'
+import { enabledFeatureNames, grantsSignIn } from './features'
 import { photoUrl, removeFile } from './files'
+import {
+  Context,
+  badInput,
+  canViewShoot,
+  fail,
+  forbidden,
+  isPhotographer,
+  requireAuth,
+  requirePhotographer,
+  tooMany,
+  unauthenticated,
+  validDate,
+  validEmail,
+  validText,
+} from './guards'
 import { sendOtpEmail, sendShareEmail } from './mailer'
 import { limits } from './ratelimit'
 import * as store from './store'
 import type { PhotoRow, ShootRow } from './store'
 
-export type Context = { email: string | null; token: string | undefined; ip: string }
+export type { Context }
 
 export const typeDefs = `#graphql
   type Viewer {
@@ -42,6 +57,8 @@ export const typeDefs = `#graphql
   }
 
   type Query {
+    "Optional features switched on for this server, e.g. invoices, payments."
+    enabledFeatures: [String!]!
     me: Viewer
     publicPhotos: [Photo!]!
     "Photographer: every shoot. Client: only shoots shared with their email."
@@ -65,31 +82,6 @@ export const typeDefs = `#graphql
   }
 `
 
-// ---- Errors ------------------------------------------------------------------
-
-const fail = (code: string, message: string) => new GraphQLError(message, { extensions: { code } })
-const unauthenticated = (m = 'Sign in required') => fail('UNAUTHENTICATED', m)
-const forbidden = (m: string) => fail('FORBIDDEN', m)
-const badInput = (m: string) => fail('BAD_USER_INPUT', m)
-const tooMany = () => fail('RATE_LIMITED', 'Too many attempts. Please wait a few minutes and try again.')
-
-// ---- Access checks -------------------------------------------------------------
-
-export const isPhotographer = (ctx: Pick<Context, 'email'>) => ctx.email === PHOTOGRAPHER_EMAIL
-
-function requireAuth(ctx: Context): string {
-  if (!ctx.email) throw unauthenticated()
-  return ctx.email
-}
-
-function requirePhotographer(ctx: Context) {
-  requireAuth(ctx)
-  if (!isPhotographer(ctx)) throw forbidden('Photographer only')
-}
-
-export const canViewShoot = (email: string | null, shootId: string) =>
-  !!email && (email === PHOTOGRAPHER_EMAIL || store.isSharedWith(shootId, email))
-
 /** Unknown and unshared shoots give the same error, so shoot ids can't be probed. */
 function viewableShoot(ctx: Context, id: string): ShootRow {
   requireAuth(ctx)
@@ -103,26 +95,6 @@ function ownedShoot(ctx: Context, id: string): ShootRow {
   const shoot = store.findShoot(id)
   if (!shoot) throw badInput('Shoot not found')
   return shoot
-}
-
-// ---- Validation ------------------------------------------------------------------
-
-function validDate(date: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(Date.parse(date))) throw badInput('Date must be YYYY-MM-DD')
-  return date
-}
-
-function validText(value: string, field: string, max: number, required = false) {
-  const v = value.trim()
-  if (required && !v) throw badInput(`${field} is required`)
-  if (v.length > max) throw badInput(`${field} must be at most ${max} characters`)
-  return v
-}
-
-function validEmail(raw: string) {
-  const email = store.normalizeEmail(raw)
-  if (!store.isValidEmail(email)) throw badInput('Enter a valid email address')
-  return email
 }
 
 // ---- Resolvers ---------------------------------------------------------------------
@@ -146,6 +118,7 @@ export const resolvers = {
   },
 
   Query: {
+    enabledFeatures: () => enabledFeatureNames,
     me: (_: unknown, __: unknown, ctx: Context) =>
       ctx.email ? { email: ctx.email, isPhotographer: isPhotographer(ctx) } : null,
     publicPhotos: () => store.photosFor(null),
@@ -162,7 +135,7 @@ export const resolvers = {
       if (!limits.otpRequestPerIp(ctx.ip)) throw tooMany()
 
       // Only send codes to people who actually have something to see. Answer the same either way.
-      const allowed = email === PHOTOGRAPHER_EMAIL || store.emailHasAnyShoot(email)
+      const allowed = email === PHOTOGRAPHER_EMAIL || store.emailHasAnyShoot(email) || grantsSignIn(email)
       if (!allowed || !limits.otpRequestPerEmail(email)) return true
 
       const issued = issueOtp(email)
